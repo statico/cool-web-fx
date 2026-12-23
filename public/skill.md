@@ -61,6 +61,7 @@ any JavaScript.
 | `serval-life-coat` | A halftone grid of tiny square dots with a serval's coat of spots hidden in it. The spots behind the active card light up purple and breathe, and a diagonal sparkle wave sweeps across the dots. Adapted for dark mode. | https://www.serval.com/ |
 | `codestorage-chrome-blob` | A liquid-chrome blob that wobbles and slowly turns inside a ring of rotating mono text. Drag it to spin it, and it hums while you do. | https://code.storage/ |
 | `bay-sand-dunes` | Slow rolling sandstone dunes made of thousands of fine stacked strands, with stair-stepped crests, warm terracotta and cream strata, and a soft long-lens haze. Rendered live in one shader. | https://www.bay.io/ |
+| `omp-stencil-eclipse` | The glowing rim of a huge dark disc, stippled in twinkling periwinkle, orchid and plum pixels, while thousands of silver specks drift off the edge into the black. | https://omp.sh/ |
 <!-- a14y:end effects -->
 
 ## Attribution expectation

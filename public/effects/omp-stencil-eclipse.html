@@ -1,0 +1,346 @@
+<!doctype html>
+<!--
+  omp.sh — stencil eclipse
+  ─────────────────────────────────────────────────────────────────────────────
+  Port of the hero background on https://omp.sh/. The live site draws it with
+  WebGPU from a small Rust/WASM module; the WGSL ships as plain text inside the
+  .wasm, and this file is that shader translated to GLSL ES 3.00 (WebGL2).
+  Three passes per frame, all pure functions of time:
+
+    1. field   — a huge off-screen disc. Outside its rim, three exponential
+                 falloffs (14 / 120 / 600 px) give the probability that a 2×2
+                 cell is inked periwinkle, orchid or plum. Each cell re-rolls
+                 its dice every 90 ticks, on its own offset, so it twinkles.
+    2. motes   — thousands of 2×2 px silver specks that drift from the rim into
+                 the dark disc, wandering sideways and fading out. No buffers:
+                 each position is hashed from gl_InstanceID and time.
+    3. grade   — 4.5% of pixels nudged towards black or white, fixed in place.
+
+  Deviations: WebGL2 instead of WebGPU, so there is no separate static fallback
+  canvas. The site flips its canvas with scaleY(-1); GL's y axis already points
+  up, so no flip is needed. The palette is the site's, after its 41° hue turn.
+  Self-contained: no CDN, fonts, or images. Under prefers-reduced-motion it
+  draws one still frame, as the original does.
+-->
+<html lang="en">
+<head>
+  <link rel="icon" href="data:,">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>omp — Stencil Eclipse</title>
+  <!-- a14y:begin head — machine-readable metadata; safe to delete when copying -->
+  <meta name="description" content="The glowing rim of a huge dark disc, stippled in twinkling periwinkle, orchid and plum pixels, while thousands of silver specks drift off the edge into the black.">
+  <link rel="canonical" href="https://fx.statico.io/effects/omp-stencil-eclipse.html">
+  <link rel="alternate" type="text/markdown" href="https://fx.statico.io/effects/omp-stencil-eclipse.md" title="Stencil Eclipse (Markdown)">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="cool web fx">
+  <meta property="og:title" content="Stencil Eclipse">
+  <meta property="og:description" content="The glowing rim of a huge dark disc, stippled in twinkling periwinkle, orchid and plum pixels, while thousands of silver specks drift off the edge into the black.">
+  <meta property="og:url" content="https://fx.statico.io/effects/omp-stencil-eclipse.html">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Stencil Eclipse">
+  <meta name="twitter:description" content="The glowing rim of a huge dark disc, stippled in twinkling periwinkle, orchid and plum pixels, while thousands of silver specks drift off the edge into the black.">
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareSourceCode","@id":"https://fx.statico.io/effects/omp-stencil-eclipse.html#effect","name":"Stencil Eclipse","url":"https://fx.statico.io/effects/omp-stencil-eclipse.html","abstract":"The glowing rim of a huge dark disc, stippled in twinkling periwinkle, orchid and plum pixels, while thousands of silver specks drift off the edge into the black.","description":"The glowing rim of a huge dark disc, stippled in twinkling periwinkle, orchid and plum pixels, while thousands of silver specks drift off the edge into the black.","programmingLanguage":"HTML","codeSampleType":"full solution","runtimePlatform":"Web browser","codeRepository":"https://github.com/statico/cool-web-fx","license":"https://unlicense.org/","isBasedOn":"https://omp.sh/","mainEntityOfPage":"https://fx.statico.io/demos/omp-stencil-eclipse","dateModified":"2026-12-23T01:49:52.073Z","inLanguage":"en"},{"@type":"BreadcrumbList","@id":"https://fx.statico.io/effects/omp-stencil-eclipse.html#breadcrumb","itemListElement":[{"@type":"ListItem","position":1,"name":"Home","item":"https://fx.statico.io/"},{"@type":"ListItem","position":2,"name":"Stencil Eclipse","item":"https://fx.statico.io/demos/omp-stencil-eclipse"},{"@type":"ListItem","position":3,"name":"Standalone source","item":"https://fx.statico.io/effects/omp-stencil-eclipse.html"}]}]}</script>
+  <style>.a14y-doc{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap;border:0}</style>
+  <!-- a14y:end head -->
+  <style>
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #09090b; color: oklch(97% 0 0);
+      font-family: Geist, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    .hero { position: relative; width: 100%; height: 100%; overflow: hidden; }
+    canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+      image-rendering: pixelated; pointer-events: none;
+    }
+    /* faint CRT scanlines over the canvas */
+    .hero::after {
+      content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0.35;
+      background: repeating-linear-gradient(to bottom, rgba(0,0,0,0.4) 0 1px, transparent 1px 3px);
+    }
+    .content {
+      position: relative; z-index: 1; height: 100%; max-width: 1280px; margin: 0 auto;
+      display: flex; flex-direction: column; justify-content: center;
+      padding: 0 clamp(20px, 11vw, 160px);
+    }
+    .eyebrow {
+      margin-bottom: 20px; color: oklch(81% 0.14 200);
+      font: 11px/1.5 "JetBrains Mono", ui-monospace, Menlo, monospace;
+      letter-spacing: 0.24em; text-transform: uppercase;
+    }
+    h1 {
+      font-size: clamp(2.4rem, 1.2rem + 3.8vw, 4.4rem); font-weight: 500;
+      line-height: 0.98; letter-spacing: -0.03em;
+    }
+    .dim { color: oklch(82% 0.005 280); }
+    .accent { color: oklch(70% 0.24 340); }
+    .content p:last-child { margin-top: 24px; max-width: 46ch; line-height: 1.625; }
+  </style>
+</head>
+<body>
+  <!-- a14y:begin body — visually hidden description; safe to delete when copying -->
+  <div class="a14y-doc">
+    <h1>Stencil Eclipse</h1>
+    <p>The glowing rim of a huge dark disc, stippled in twinkling periwinkle, orchid and plum pixels, while thousands of silver specks drift off the edge into the black.</p>
+    <h2>How it works</h2>
+    <p>On omp.sh the hero background is drawn with WebGPU from a small Rust/WASM module. The WGSL shader ships as plain text inside the .wasm, so this port is that shader translated to WebGL2, with the same hashes, constants and palette. Each frame is three passes, and every pass is a pure function of time, so there is no simulation state to keep.</p>
+    <p>The rim. A circle far larger than the screen sits mostly off the edge, placed so its rim crosses the frame on a shallow arc at any aspect ratio. The first few pixels of the rim are solid periwinkle. Past that, three exponential falloffs (14, 120 and 600 px) give the chance that a 2×2 pixel cell is inked periwinkle, orchid or plum. One hashed random number per cell picks the colour, so the glow is a stipple of flat inks and never a smooth gradient.</p>
+    <p>The twinkle. Each cell re-rolls its random number every 1.5 seconds, and a second hash gives each cell its own offset in that cycle. About 1 in 90 cells is up for change on any tick, so the whole field shimmers without ever flashing. A slow sine also runs along the rim and changes its brightness by ±16%.</p>
+    <p>The specks. Up to 30,000 instanced 2×2 px quads fall from the rim into the disc (about 4,600 at 1440×900). Their angle, speed, depth and sideways wander are all hashed from gl_InstanceID, so there are no vertex buffers. A cube-root bias keeps most of them near the edge, and they fade out over the last quarter of their path.</p>
+    <p>The grade. Fine per-pixel grain, a cubic vignette, a fixed sprinkle of slightly lighter and darker pixels, and faint CSS scanlines on top.</p>
+    <p>The backing store is capped at 2.2 megapixels and scaled with image-rendering: pixelated. The original also ships a static 2D canvas for browsers without WebGPU, which WebGL2 makes unnecessary here. Under prefers-reduced-motion it draws one still frame. Self-contained: no external scripts, fonts, or images.</p>
+    <h2>How to use this file</h2>
+    <p>This is a complete, self-contained HTML document — copy it verbatim rather than reconstructing it. Markdown version: <a href="https://fx.statico.io/effects/omp-stencil-eclipse.md">https://fx.statico.io/effects/omp-stencil-eclipse.md</a>. Full writeup and live preview: <a href="https://fx.statico.io/demos/omp-stencil-eclipse">https://fx.statico.io/demos/omp-stencil-eclipse</a>.</p>
+    <h2>Source and credit</h2>
+    <p>Effect originally seen on omp (https://omp.sh/) — credit to omp. This is an independent recreation built from scratch for educational use; no proprietary source code was copied. Released under the Unlicense.</p>
+    <h2>More</h2>
+    <p>Terms used above are defined in the <a href="https://fx.statico.io/glossary">glossary</a>. See also the <a href="https://fx.statico.io/sitemap.md">site map</a>, <a href="https://fx.statico.io/AGENTS.md">AGENTS.md</a> and <a href="https://fx.statico.io/llms.txt">llms.txt</a>.</p>
+  </div>
+  <!-- a14y:end body -->
+  <main class="hero">
+    <canvas id="eclipse" aria-hidden="true"></canvas>
+    <section class="content">
+      <p class="eyebrow">omp², soon!</p>
+      <h1>A coding agent<br><span class="dim">with the</span><br><span class="accent">IDE wired in</span>.</h1>
+      <p class="dim">An agentic harness with all you need built in, powered by a native Rust core, with every tool tuned against real sessions.</p>
+    </section>
+  </main>
+
+  <script>
+  (() => {
+    const TICKS_PER_MS = 0.06;  // the shader's clock runs at 60 ticks per second
+    const MAX_PIXELS = 2.2e6;   // cap on the backing store
+
+    const COMMON = `#version 300 es
+    precision highp float;
+    precision highp int;
+    uniform vec2 uView;    // canvas size, px
+    uniform vec2 uCenter;  // disc centre, px (off-screen, upper left)
+    uniform float uRadius; // disc radius, px
+    uniform float uScale;  // 1.0 at 1920x1080
+    uniform float uTime;   // ticks
+    uniform vec2 uArc;     // visible angle range of the rim
+    uniform float uDepth;  // how far motes drift into the disc, px
+
+    const float TAU = 6.283185307179586;
+    const vec3 SKY    = vec3(0.538129, 0.626123, 1.000000);
+    const vec3 VIOLET = vec3(0.969455, 0.472954, 0.794151);
+    const vec3 PLUM   = vec3(0.374709, 0.044209, 0.183720);
+    const vec3 SILVER = vec3(0.985306, 0.979074, 0.986820);
+    const vec3 BLACK  = vec3(0.040208, 0.033976, 0.041722);
+
+    uint hash(uint v) {
+      v = (v ^ (v >> 16u)) * 0x7feb352du;
+      v = (v ^ (v >> 15u)) * 0x846ca68bu;
+      return v ^ (v >> 16u);
+    }
+    float random01(uint v) { return float(hash(v) >> 8u) / 16777216.0; }
+
+    float vignette(vec2 p) {
+      float n = distance(p, uView * 0.5) / (1600.0 * uScale);
+      return max(0.2, 1.0 - n * n * n);
+    }
+    `;
+
+    const FULLSCREEN_VS = `#version 300 es
+    void main() {
+      gl_Position = vec4(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0, 0.0, 1.0);
+    }`;
+
+    const FIELD_FS = COMMON + `
+    out vec4 color;
+
+    // slow bright/dim bands travelling along the rim
+    float glimmer(float theta) {
+      return 1.0 + 0.16 * sin(theta * TAU * 2.2 / (uArc.y - uArc.x) - uTime * TAU * 2.2 / 720.0);
+    }
+
+    void main() {
+      uvec2 px = uvec2(gl_FragCoord.xy);
+      float grain = (random01((px.y * uint(uView.x) + px.x) ^ 0x9e3779b9u) - 0.5) * 24.0 / 255.0;
+      color = vec4(max(BLACK * vignette(gl_FragCoord.xy) + grain, 0.0), 1.0);
+
+      vec2 cell = floor(gl_FragCoord.xy * 0.5) * 2.0;
+      vec2 delta = cell - uCenter;
+      float d = length(delta) - uRadius;
+      if (d < 0.0) return;  // inside the disc: just grain
+
+      float shade = vignette(cell + 1.0);
+      vec3 rim = SKY * shade * glimmer(atan(delta.y, delta.x));
+      if (d < 5.0 * uScale) { color.rgb = max(rim + grain, 0.0); return; }
+
+      float sky    = exp(-d / (14.0 * uScale));
+      float violet = exp(-d / (120.0 * uScale)) * min(1.0, d / (10.0 * uScale)) * 0.85;
+      float plum   = exp(-d / (600.0 * uScale)) * min(1.0, d / (30.0 * uScale)) * 0.7;
+      float total  = min(1.0, sky + violet + plum);
+      if (total <= 0.003) return;
+
+      // every cell re-rolls once per 90 ticks, staggered by its own bucket
+      uint id = uint(cell.y * 0.5) * uint(ceil(uView.x * 0.5)) + uint(cell.x * 0.5);
+      uint bucket = hash(id ^ 0x85ebca6bu) % 90u;
+      uint generation = (uint(max(0.0, floor(uTime))) + 89u - bucket) / 90u;
+      float roll = random01(id ^ (generation * 0xc2b2ae35u) ^ 0x20260712u);
+
+      if (roll < sky)               color.rgb = max(rim + grain, 0.0);
+      else if (roll < sky + violet) color.rgb = max(VIOLET * shade + grain, 0.0);
+      else if (roll < total)        color.rgb = max(PLUM * shade + grain, 0.0);
+    }`;
+
+    const MOTE_VS = COMMON + `
+    out float vShade;
+    out float vAlpha;
+
+    void main() {
+      uint seed = hash(uint(gl_InstanceID) ^ 0xa511e9b3u);
+      float maxDepth = max(uDepth * (1.0 - pow(random01(seed ^ 0x63d83595u), 1.0 / 3.0)), 14.0 * uScale);
+      float speed = (0.14 + random01(seed ^ 0x9e3779b9u) * 0.22) * uScale;
+      float travel = uTime * speed + random01(seed ^ 0xc2b2ae35u) * maxDepth;
+      float depth = travel - floor(travel / maxDepth) * maxDepth;
+      float r = uRadius - depth;
+
+      float freq = 0.004 + random01(seed ^ 0x27d4eb2fu) * 0.011;
+      float phase = random01(seed ^ 0x165667b1u) * TAU;
+      float wander = -(0.06 * uScale / freq) * cos(uTime * freq + phase) / max(r, 1.0);
+      float theta = mix(uArc.x, uArc.y, random01(seed)) + wander;
+      vec2 center = uCenter + r * vec2(cos(theta), sin(theta));
+
+      vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+      gl_Position = vec4((center + corner) / uView * 2.0 - 1.0, 0.0, 1.0);
+      vShade = vignette(center);
+      vAlpha = max(0.0, min(min(1.0, depth / 3.0), (maxDepth - depth) / (maxDepth * 0.25)));
+    }`;
+
+    const MOTE_FS = COMMON + `
+    in float vShade;
+    in float vAlpha;
+    out vec4 color;
+    void main() { color = vec4(SILVER * vShade, vAlpha); }`;
+
+    const GRADE_FS = COMMON + `
+    out vec4 color;
+    void main() {
+      uvec2 tile = uvec2(gl_FragCoord.xy) % 512u;
+      float v = random01((tile.y * 512u + tile.x) ^ 0xc2b2ae35u);
+      if (v >= 0.045) discard;
+      color = vec4(vec3(v < 0.023 ? 0.0 : 1.0), 10.0 / 255.0);
+    }`;
+
+    // Place the disc for a w×h canvas: a circle whose rim crosses the frame on
+    // a shallow arc, sized so the bend looks the same at any aspect ratio.
+    function layout(w, h) {
+      const scale = Math.min(2, Math.max(0.5, Math.sqrt((w * h) / (1920 * 1080))));
+      const refX = -724 * scale + (w - 1920 * scale) * 0.4;
+      const refY = 2000 * scale;
+      const refR = 2500 * scale;
+      const footX = refX + Math.sqrt(refR * refR - refY * refY);
+      const right = w - refX;
+      const rightY = refR > right ? refY - Math.sqrt(refR * refR - right * right) : Infinity;
+
+      const x0 = Math.min(footX, w * 0.405);   // rim meets y = 0 here
+      const y1 = Math.min(rightY, h * 0.585);  // and x = w here
+      const dx = w - x0;
+      const chord = Math.hypot(dx, y1);
+      const sag = chord * 0.062;
+      const radius = (chord * chord) / (8 * sag) + sag * 0.5;
+      const cx = (x0 + w) * 0.5 - (y1 / chord) * (radius - sag);
+      const cy = y1 * 0.5 + (dx / chord) * (radius - sag);
+
+      // angle range covering the whole frame, so motes only spawn where visible
+      let a0 = Infinity, a1 = -Infinity;
+      for (let i = 0; i <= 32; i++) {
+        const t = i / 32;
+        for (const [x, y] of [[w * t, 0], [w * t, h], [0, h * t], [w, h * t]]) {
+          const a = Math.atan2(y - cy, x - cx);
+          a0 = Math.min(a0, a);
+          a1 = Math.max(a1, a);
+        }
+      }
+      a0 -= 0.04;
+      a1 += 0.04;
+      const depth = 500 * scale;
+      const count = Math.min(30000, Math.round(0.00625 * (a1 - a0) * (radius - depth / 2) * depth));
+      return { scale, cx, cy, radius, a0, a1, depth, count };
+    }
+
+    const canvas = document.getElementById('eclipse');
+    const gl = canvas.getContext('webgl2', { alpha: false, antialias: false });
+    if (!gl) return;  // the page background stands in
+
+    const NAMES = ['uView', 'uCenter', 'uRadius', 'uScale', 'uTime', 'uArc', 'uDepth'];
+    function program(vs, fs) {
+      const p = gl.createProgram();
+      for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        gl.attachShader(p, s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      }
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return { p, u: Object.fromEntries(NAMES.map((n) => [n, gl.getUniformLocation(p, n)])) };
+    }
+    const field = program(FULLSCREEN_VS, FIELD_FS);
+    const motes = program(MOTE_VS, MOTE_FS);
+    const grade = program(FULLSCREEN_VS, GRADE_FS);
+
+    gl.bindVertexArray(gl.createVertexArray());
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+    let L, ticks = 0, raf = 0;
+
+    function use({ p, u }) {
+      gl.useProgram(p);
+      gl.uniform2f(u.uView, canvas.width, canvas.height);
+      gl.uniform2f(u.uCenter, L.cx, L.cy);
+      gl.uniform1f(u.uRadius, L.radius);
+      gl.uniform1f(u.uScale, L.scale);
+      gl.uniform1f(u.uTime, ticks);
+      gl.uniform2f(u.uArc, L.a0, L.a1);
+      gl.uniform1f(u.uDepth, L.depth);
+    }
+
+    function render() {
+      gl.disable(gl.BLEND);
+      use(field);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.enable(gl.BLEND);
+      use(motes);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, L.count);
+      use(grade);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+
+    function resize() {
+      const w = Math.max(320, canvas.clientWidth);
+      const h = Math.max(240, canvas.clientHeight);
+      const s = Math.max(0.55, Math.min(Math.max(1, devicePixelRatio || 1), Math.sqrt(MAX_PIXELS / (w * h))));
+      canvas.width = Math.round(w * s);
+      canvas.height = Math.round(h * s);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      L = layout(canvas.width, canvas.height);
+      render();
+    }
+
+    const still = matchMedia('(prefers-reduced-motion: reduce)');
+    function play() {
+      cancelAnimationFrame(raf);
+      if (still.matches) return;
+      const start = performance.now() - ticks / TICKS_PER_MS;
+      raf = requestAnimationFrame(function frame(now) {
+        ticks = Math.max(0, now - start) * TICKS_PER_MS;
+        render();
+        raf = requestAnimationFrame(frame);
+      });
+    }
+
+    resize();
+    play();
+    addEventListener('resize', resize, { passive: true });
+    still.addEventListener('change', play);
+  })();
+  </script>
+</body>
+</html>

@@ -37,6 +37,7 @@ independent recreation of the look. Credit always goes to the original site.
 | Serval Life Coat | A halftone dot grid with hidden serval spots that glow purple behind the hovered card, in dark mode. | [Serval](https://www.serval.com/) |
 | Chrome Blob | A noise-displaced liquid-chrome sphere inside a rotating text ring; drag to spin it. | [Code Storage](https://code.storage/) |
 | Sand Dunes | Rolling sandstone dunes of fine stacked strands with a soft long-lens haze, raymarched live in one shader. | [Bay](https://www.bay.io/) |
+| Stencil Eclipse | The rim of a huge dark disc stippled in twinkling periwinkle, orchid and plum pixels, shedding silver specks into the black. | [omp](https://omp.sh/) |
 
 ## Develop
 
